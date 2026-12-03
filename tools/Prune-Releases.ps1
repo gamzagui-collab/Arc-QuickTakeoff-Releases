@@ -29,11 +29,26 @@ try {
  }
  $removed=@()
  foreach($item in $plan.Remove) {
-  $current=Get-ReleaseGitHub "repos/$repo/releases/$($item.id)"
+  $current=$null
+  try{$current=Get-ReleaseGitHub "repos/$repo/releases/$($item.id)"}
+  catch{
+   $remaining=Get-ReleaseGitHub "repos/$repo/releases?per_page=100"
+   if(@($remaining | Where-Object id -EQ $item.id).Count){throw}
+   # Another authorized retention run may already have removed this release.
+  }
+  if($null -eq $current){
+   if(!$DryRun){
+    try{$null=Invoke-ReleaseGitHub "이미 정리된 릴리스 태그 삭제 $($item.tag_name)" @('api','--hostname','github.com','--method','DELETE',"repos/$repo/git/refs/tags/$($item.tag_name)")}
+    catch{if(@((Get-ReleaseGitHub "repos/$repo/git/matching-refs/tags/$($item.tag_name)") | Where-Object ref -CEQ "refs/tags/$($item.tag_name)").Count){throw}}
+   }
+   $removed+=$item.tag_name;continue
+  }
   if($current.tag_name -cne $item.tag_name -or $current.draft -or $current.updated_at -cne $item.updated_at){throw '정리 대상이 확인 후 변경되었습니다.'}
   if(!$DryRun){
-   $null=Invoke-ReleaseGitHub "오래된 릴리스 삭제 $($item.tag_name)" @('api','--hostname','github.com','--method','DELETE',"repos/$repo/releases/$($item.id)")
-   $null=Invoke-ReleaseGitHub "오래된 릴리스 태그 삭제 $($item.tag_name)" @('api','--hostname','github.com','--method','DELETE',"repos/$repo/git/refs/tags/$($item.tag_name)")
+   try{$null=Invoke-ReleaseGitHub "오래된 릴리스 삭제 $($item.tag_name)" @('api','--hostname','github.com','--method','DELETE',"repos/$repo/releases/$($item.id)")}
+   catch{if(@((Get-ReleaseGitHub "repos/$repo/releases?per_page=100") | Where-Object id -EQ $item.id).Count){throw}}
+   try{$null=Invoke-ReleaseGitHub "오래된 릴리스 태그 삭제 $($item.tag_name)" @('api','--hostname','github.com','--method','DELETE',"repos/$repo/git/refs/tags/$($item.tag_name)")}
+   catch{if(@((Get-ReleaseGitHub "repos/$repo/git/matching-refs/tags/$($item.tag_name)") | Where-Object ref -CEQ "refs/tags/$($item.tag_name)").Count){throw}}
   }
   $removed+= $item.tag_name
  }
@@ -44,3 +59,4 @@ try {
  $resolved=[IO.Path]::GetFullPath($scratch);$tempRoot=[IO.Path]::GetFullPath([IO.Path]::GetTempPath())
  if($resolved.StartsWith($tempRoot,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($resolved).StartsWith('arc-retention-')){Remove-Item -LiteralPath $resolved -Recurse -Force}
 }
+
